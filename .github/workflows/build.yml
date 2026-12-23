@@ -1,0 +1,52 @@
+name: Build GDCC
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Windows GD ${{ matrix.gd }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gd: "2.2081"
+            sdk: "5.11.2"
+            cli: "v3.9.0"
+            bindings: "1605f500d053f8de122bf5c7dc6d17c24866e02e"
+          - gd: "2.2091"
+            sdk: "6.1.0"
+            cli: "v4.0.2"
+            bindings: "5c9c0e1d905433083053ccf56fb450fae7257414"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select matching manifest
+        shell: bash
+        run: |
+          jq '.geode = "${{ matrix.sdk }}" | .gd.win = "${{ matrix.gd }}"' mod.json > target.json
+          mv target.json mod.json
+      - name: Compile and package
+        uses: geode-sdk/build-geode-mod@dce36b35e1c3d9d8af92347760b12eba3caf4004
+        id: mod
+        with:
+          sdk: given
+          cli: ${{ matrix.cli }}
+          bindings-ref: ${{ matrix.bindings }}
+          use-cpm-cache: false
+      - name: Verify output
+        shell: pwsh
+        env:
+          OUT: ${{ steps.mod.outputs.build-output }}
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath $env:OUT -Filter '*.geode')
+          if ($packages.Count -ne 1 -or $packages[0].Length -eq 0) {
+            throw 'Expected one non-empty Geode package'
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GDCC-Windows-${{ matrix.gd }}
+          path: ${{ steps.mod.outputs.build-output }}/*.geode
+          if-no-files-found: error
