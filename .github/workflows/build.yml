@@ -33,6 +33,7 @@ jobs:
         id: mod
         with:
           sdk: given
+          configure-args: ${{ matrix.gd == '2.2081' && '-DSKIP_BUILDING_CODEGEN=OFF' || '' }}
           cli: ${{ matrix.cli }}
           bindings-ref: ${{ matrix.bindings }}
           use-cpm-cache: false
