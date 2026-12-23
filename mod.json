@@ -1,0 +1,9 @@
+{
+  "geode": "6.1.0",
+  "gd": { "win": "2.2091" },
+  "id": "submonsteryoy.gdcc",
+  "name": "GDCC Integration",
+  "developer": "SubMonsterYOY",
+  "version": "v0.1.0",
+  "description": "Check GDCC placements and points from a level page, copy its ID and open record submissions."
+}
