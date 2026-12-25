@@ -275,7 +275,7 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         tab=tag==4?3:tag==5?5:category;
         query=returning?previousQuery:"";
         input->setString(query.c_str());
-        input->setPlaceholder(tab==3?"Player, country or #rank":"Level, creator, ID or #rank");
+        input->setPlaceholder(tab==3?"Player, country or rank":"Level, creator, ID or rank");
         page=returning?previousPage:0;
         restoreScroll=returning;
         if(returning)previousY=playerListY;
@@ -398,7 +398,7 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         orderButton=CCMenuItemSpriteExtra::create(bg,this,menu_selector(GDCCBrowser::cycleOrder));
         orderButton->setPosition({333,227});
         m_buttonMenu->addChild(orderButton);
-        input=TextInput::create(350.f,"Level, creator, ID or #rank");
+        input=TextInput::create(350.f,"Level, creator, ID or rank");
         input->setMaxCharCount(48);
         input->setScale(.75f);
         input->setPosition({148.f,195.f});
@@ -406,6 +406,8 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         input->setCallback([this](std::string const& value){query=value;page=0;redraw();});
         makeButton("Refresh",333,195,94,0,menu_selector(GDCCBrowser::refresh));
         list=ScrollLayer::create(CCSize{370.f,144.f});
+        // Geode 6 defaults to a centered viewport. Use popup-local lower-left coordinates on both SDKs.
+        list->setAnchorPoint({0.f,0.f});
         list->setPosition({15.f,32.f});
         m_mainLayer->addChild(list,2);
         previous=makeButton("Prev",47,17,57,-1,menu_selector(GDCCBrowser::changePage));
