@@ -1,5 +1,7 @@
 #include "pins.hpp"
 #include "data.hpp"
+#include "theme.hpp"
+using namespace gdcc::ui;
 #include <algorithm>
 #include <utility>
 #include <Geode/Geode.hpp>
@@ -15,7 +17,7 @@ using namespace geode::prelude;
 namespace {
 constexpr char site[] = "https://gdcc-sigma.vercel.app";
 
-class GDCCPanel final : public geode::Popup {
+class GDCCPanel final : public Panel {
     int levelID = 0;
     CCLabelBMFont* status = nullptr;
     geode::async::TaskHolder<web::WebResponse> lookup;
@@ -57,10 +59,12 @@ class GDCCPanel final : public geode::Popup {
     void openLevel(CCObject*) {
         web::openLinkInBrowser(std::string(site) + "/levels/" + std::to_string(levelID));
     }
-    CCLabelBMFont* pinLabel=nullptr;
+    Face* pinFace=nullptr;
+    void cancelRequests() override {lookup.cancel();}
     void updatePin() {
-        pinLabel->setString(gdcc::pinned(levelID)?"Unpin":"Pin");
-        pinLabel->limitLabelWidth(70,.47f,.25f);
+        bool saved=gdcc::pinned(levelID);
+        pinFace->select(saved);
+        pinFace->title->setString(saved?"Unpin":"Pin");
     }
     void pin(CCObject*) {
         gdcc::togglePin(levelID);
@@ -77,13 +81,6 @@ class GDCCPanel final : public geode::Popup {
         bool ok = clipboard::write(std::to_string(levelID));
         FLAlertLayer::create("GDCC", ok ? "Level ID copied." : "Could not copy ID.", "OK")->show();
     }
-    void addAction(char const* text, float x, float y, SEL_MenuHandler selector) {
-        auto sprite = ButtonSprite::create(text);
-        sprite->setScale(std::min(.72f, 94.f / sprite->getContentSize().width));
-        auto button = CCMenuItemSpriteExtra::create(sprite, this, selector);
-        button->setPosition({x, y});
-        m_buttonMenu->addChild(button);
-    }
     void retry(CCObject*) {
         lookup.cancel();
         showStatus("Checking placement...");
@@ -97,41 +94,22 @@ class GDCCPanel final : public geode::Popup {
             [this](web::WebResponse response) { receive(std::move(response)); });
     }
     bool setupPanel(int id,std::string name) {
-        if (!Popup::init(344.f,235.f)) return false;
+        if (!panel(344,235)) return false;
         levelID=id;
-        auto panel=CCLayerColor::create(ccc4(11,24,40,247),326,217);
-        panel->setPosition({9,9});
-        m_mainLayer->addChild(panel,1);
-        auto caption=[&](std::string text,float y,float scale) {
-            auto line=CCLabelBMFont::create(text.c_str(),"bigFont.fnt");
-            line->limitLabelWidth(295,scale,.15f);
-            line->setPosition({172.f,y});
-            m_mainLayer->addChild(line,2);
-            return line;
-        };
-        caption("GDCC    /    ID "+std::to_string(id),208,.36f)->setColor({144,196,237});
-        caption(gdcc::printable(name)?gdcc::shortName(name,32):"Level details",181,.64f);
-        status=caption("Checking placement...",154,.5f);
-        status->setColor({117,240,203});
-        auto bg=CCLayerColor::create(ccc4(38,89,93,255),82,27);
-        bg->ignoreAnchorPointForPosition(false);
-        pinLabel=CCLabelBMFont::create("Pin","bigFont.fnt");
-        pinLabel->setPosition({41.f,13.5f});
-        bg->addChild(pinLabel);
+        label(m_mainLayer,"GDCC    /    ID "+std::to_string(id),19,215,246,.47f,true)->setColor(mint);
+        label(m_mainLayer,gdcc::printable(name)?gdcc::shortName(name,32):"Level details",
+              172,182,306,.84f);
+        status=label(m_mainLayer,"Checking placement...",172,157,298,.51f);
+        status->setColor(mint);
+        pinFace=face(makeButton("Pin",67,121,98,0,menu_selector(GDCCPanel::pin)));
         updatePin();
-        auto pinButton=CCMenuItemSpriteExtra::create(bg,this,menu_selector(GDCCPanel::pin));
-        pinButton->setPosition({67.f,116.f});
-        m_buttonMenu->addChild(pinButton);
-        addAction("Copy ID",172,116,menu_selector(GDCCPanel::copyID));
-        addAction("Retry",277,116,menu_selector(GDCCPanel::retry));
-        addAction("Level",67,79,menu_selector(GDCCPanel::openLevel));
-        addAction("List",172,79,menu_selector(GDCCPanel::openList));
-        addAction("Players",277,79,menu_selector(GDCCPanel::openPlayers));
-        addAction("Submit",77,39,menu_selector(GDCCPanel::submit));
-        auto hint=caption("Copies ID and opens GDCC",39,.32f);
-        hint->setPosition({227,39});
-        hint->limitLabelWidth(183,.32f,.17f);
-        hint->setColor({166,199,227});
+        makeButton("Copy ID",172,121,98,0,menu_selector(GDCCPanel::copyID));
+        makeButton("Retry",277,121,98,0,menu_selector(GDCCPanel::retry));
+        makeButton("Level",67,89,98,0,menu_selector(GDCCPanel::openLevel));
+        makeButton("List",172,89,98,0,menu_selector(GDCCPanel::openList));
+        makeButton("Players",277,89,98,0,menu_selector(GDCCPanel::openPlayers));
+        makeButton("Submit record",172,53,308,0,menu_selector(GDCCPanel::submit),true);
+        label(m_mainLayer,"Copies the level ID and opens GDCC",172,24,300,.45f)->setColor(muted);
         retry(nullptr);
         return true;
     }
@@ -143,7 +121,7 @@ public:
             return;
         }
         panel->autorelease();
-        panel->show();
+        panel->reveal();
     }
 };
 }
@@ -152,9 +130,9 @@ class $modify(GDCCLevelInfo, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
         if (!level || level->m_levelID.value() <= 0) return true;
-        auto sprite = ButtonSprite::create("GDCC");
-        sprite->setScale(.58f);
+        auto sprite = Face::make(54,24,"GDCC",true);
         auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(GDCCLevelInfo::onGDCC));
+        button->m_scaleMultiplier=.95f;
         button->setID("open-gdcc"_spr);
         auto menu = CCMenu::create();
         menu->setID("gdcc-menu"_spr);

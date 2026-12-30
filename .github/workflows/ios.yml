@@ -1,3 +1,34 @@
+name: Build GDCC iOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'src/**'
+      - 'resources/**'
+      - 'CMakeLists.txt'
+      - 'mod.json'
+      - 'logo.png'
+permissions:
+  contents: read
+jobs:
+  ios:
+    name: iOS GD ${{ matrix.gd }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gd: "2.2081"
+            sdk: "5.11.2"
+            cli: "v3.9.0"
+            bindings: "1605f500d053f8de122bf5c7dc6d17c24866e02e"
+          - gd: "2.2091"
+            sdk: "6.1.0"
+            cli: "v4.0.2"
+            bindings: "5c9c0e1d905433083053ccf56fb450fae7257414"
+    steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false

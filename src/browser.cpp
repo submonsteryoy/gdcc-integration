@@ -9,6 +9,8 @@
 #include <Geode/utils/web.hpp>
 #include "data.hpp"
 #include "pins.hpp"
+#include "theme.hpp"
+using namespace gdcc::ui;
 
 using namespace geode::prelude;
 namespace {
@@ -33,7 +35,41 @@ void fetch(Task& task, std::string path, Callback cb) {
     task.spawn(request.get(root + path), std::move(cb));
 }
 
-class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
+// Menus straddling the scissor edge must not capture footer or header taps.
+class RowMenu final : public CCMenu {
+    ScrollLayer* view=nullptr;
+    float start=0;
+    bool dragged=false;
+public:
+    static RowMenu* make(ScrollLayer* v,float y,float h) {
+        auto m=new RowMenu();
+        m->initWithArray(CCArray::create());
+        m->autorelease();
+        m->view=v;
+        m->setContentSize({v->getContentSize().width,h});
+        origin(m,0,y);
+        v->m_contentLayer->addChild(m);
+        return m;
+    }
+    bool ccTouchBegan(CCTouch* t,CCEvent* e) override {
+        if(!isVisible() || !inside(view,t->getLocation()) || !inside(this,t->getLocation()))return false;
+        if(!CCMenu::ccTouchBegan(t,e))return false;
+        start=view->m_contentLayer->getPositionY();
+        dragged=false;
+        return true;
+    }
+    void ccTouchMoved(CCTouch* t,CCEvent* e) override {
+        dragged=dragged || ccpDistance(t->getStartLocation(),t->getLocation())>6;
+        CCMenu::ccTouchMoved(t,e);
+    }
+    void ccTouchEnded(CCTouch* t,CCEvent* e) override {
+        if(dragged || !inside(view,t->getLocation()) || !inside(this,t->getLocation()) ||
+           std::abs(view->m_contentLayer->getPositionY()-start)>4)
+            CCMenu::ccTouchCancelled(t,e);
+        else CCMenu::ccTouchEnded(t,e);
+    }
+};
+class GDCCBrowser final : public Panel, public LevelManagerDelegate {
     Task network[2], profileTask;
     gdcc::Snapshot pending[2];
     gdcc::Order ordering=gdcc::Order::Rank;
@@ -55,28 +91,27 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
 
     CCMenuItemSpriteExtra *profileBack=nullptr,*website=nullptr,*orderButton=nullptr;
     CCLabelBMFont* orderLabel=nullptr;
-    CCLabelBMFont* label(CCNode* parent, std::string text, float x, float y,
-                         float width, float scale, bool left=false) {
-        auto node=CCLabelBMFont::create(text.c_str(),"bigFont.fnt");
-        if(left) node->setAnchorPoint({0.f,.5f});
-        node->setPosition({x,y});
-        node->limitLabelWidth(width,scale,.08f);
-        parent->addChild(node,2);
-        return node;
+    float w=0,h=0,vw=0,vh=0;
+    static constexpr float pitch=41;
+    void cancelRequests() override {
+        for(auto& task:network)task.cancel();
+        profileTask.cancel();
+        if(lookupID)releaseLookup();
     }
-    CCMenuItemSpriteExtra* makeButton(char const* title, float x, float y, float width,
-                                      int tag, SEL_MenuHandler action) {
-        auto sprite=ButtonSprite::create(title);
-        sprite->setScale(std::min(.64f,width/sprite->getContentSize().width));
-        auto item=CCMenuItemSpriteExtra::create(sprite,this,action);
-        item->setTag(tag);
-        item->setPosition({x,y});
-        m_buttonMenu->addChild(item);
-        return item;
+    void hoverRows(CCPoint p) override {
+        bool over=inside(list,p);
+#ifdef GDCC_GEODE5
+        list->enableScrollWheel(over);
+#endif
+        for(auto row:CCArrayExt<CCNode*>(list->m_contentLayer->getChildren())) {
+            if(!row->isVisible() || !row->getChildByID("entry"_spr))continue;
+            for(auto b:CCArrayExt<CCMenuItemSpriteExtra*>(row->getChildren()))
+                face(b)->hover(over && inside(b,p));
+        }
     }
     void message(std::string text) {
         footer->setString(text.c_str());
-        footer->limitLabelWidth(250.f,.39f,.16f);
+        footer->limitLabelWidth(w-140,.47f,.01f);
     }
     void deferDraw(float) { redraw(); }
     void pinRow(CCObject* sender) {
@@ -85,59 +120,50 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         restoreScroll=true;
         scheduleOnce(schedule_selector(GDCCBrowser::deferDraw),0.f);
     }
-    void addRow(Row const& row, int i, float y) {
-        auto menu=CCMenu::create();
-        menu->setContentSize({370.f,36.f});
-        menu->setAnchorPoint({0.f,0.f});
-        menu->setPosition({0.f,y});
-        list->m_contentLayer->addChild(menu);
+    void addRow(Row const& row,float y) {
+        auto menu=RowMenu::make(list,y,pitch);
         bool people=tab==3;
-        float width=people?370.f:323.f;
-        auto bg=CCLayerColor::create(i%2?ccc4(26,46,66,255):ccc4(20,36,55,255),width,34.f);
-        bg->ignoreAnchorPointForPosition(false);
-        auto item=CCMenuItemSpriteExtra::create(bg,this,menu_selector(GDCCBrowser::pick));
-        item->setPosition({width/2.f,18.f});
-        item->setTag(row.id);
-        menu->addChild(item);
-        auto rank=label(bg,row.rank?"#"+std::to_string(row.rank):"-",24,17,42,.47f);
+        float width=people?vw:vw-53;
+        auto bg=Face::make(width,37);
+        auto entry=item(menu,bg,this,menu_selector(GDCCBrowser::pick),width/2,20.5f,row.id);
+        entry->setID("entry"_spr);
+        auto rank=label(bg,row.rank?"#"+std::to_string(row.rank):"-",25,18.5f,41,.75f);
         rank->setColor(row.rank==1?ccc3(255,212,81):row.rank==2?ccc3(208,229,252):
-            row.rank==3?ccc3(255,167,108):ccc3(128,192,236));
-        float x=51;
+            row.rank==3?ccc3(255,167,108):muted);
+        float x=52;
         if(people) {
             int index=gdcc::flagIndex(row.country);
             if(index>=0) {
                 if(auto flag=CCSprite::create("flags.png"_spr)) {
                     auto size=flag->getContentSize();
-                    float w=size.width/16.f, h=size.height/18.f;
-                    flag->setTextureRect(CCRect{w*(index%16),h*(index/16),w,h});
-                    flag->setScale(20.f/w);
-                    flag->setPosition({61.f,17.f});
-                    bg->addChild(flag);
-                    x+=26;
+                    float fw=size.width/16.f, fh=size.height/18.f;
+                    flag->setTextureRect(CCRect{fw*(index%16),fh*(index/16),fw,fh});
+                    flag->setScale(20.f/fw);
+                    flag->setPosition({62.f,18.5f});
+                    bg->addChild(flag,3);
+                    x+=28;
                 }
             }
         }
-        label(bg,gdcc::shortName(row.name),x,23,width-x-88,.44f,true);
+        auto room=width-x-100;
+        label(bg,gdcc::shortName(row.name,static_cast<size_t>(room/7)),x,25,room,.61f,true);
         std::string sub;
         if(people) {
-            sub=std::to_string(row.wins)+(row.wins==1?" win":" wins");
-            if(row.best)sub+="  /  Best #"+std::to_string(row.best);
-            if(!row.country.empty())sub+="  /  "+row.country;
+            sub=std::to_string(row.wins)+(row.wins==1?" completion":" completions");
+            if(row.best)sub+="   /   Best #"+std::to_string(row.best);
+            if(!row.country.empty())sub+="   /   "+row.country;
         } else {
-            if(!row.detail.empty())sub=gdcc::shortName(row.detail,18)+"  /  ";
+            if(!row.detail.empty())sub="by "+gdcc::shortName(row.detail,18)+"   /   ";
             sub+="ID "+std::to_string(row.id);
         }
-        label(bg,sub,x,9,width-x-88,.29f,true)->setColor({166,199,227});
-        label(bg,row.points=="-"?"-":row.points+" pts",width-44,17,80,.4f)->setColor({126,245,196});
+        label(bg,sub,x,11,room,.445f,true)->setColor(muted);
+        auto pts=label(bg,row.points=="-"?"-":row.points+" pts",width-11,18.5f,85,.54f);
+        pts->setAnchorPoint({1,.5f});
+        pts->setColor(mint);
         if(!people) {
             bool saved=gdcc::pinned(row.id);
-            auto cell=CCLayerColor::create(saved?ccc4(45,107,96,255):ccc4(36,57,81,255),45,34);
-            cell->ignoreAnchorPointForPosition(false);
-            label(cell,saved?"Unpin":"Pin",22.5f,17,39,.35f);
-            auto button=CCMenuItemSpriteExtra::create(cell,this,menu_selector(GDCCBrowser::pinRow));
-            button->setPosition({347.5f,18.f});
-            button->setTag(row.id);
-            menu->addChild(button);
+            item(menu,Face::make(48,37,saved?"Unpin":"Pin",saved),this,
+                 menu_selector(GDCCBrowser::pinRow),vw-24,20.5f,row.id);
         }
     }
     void redraw() {
@@ -146,8 +172,7 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
             if(!tabs[i])continue;
             tabs[i]->setVisible(i==3 || i==4 || i==5 || browsing);
             bool active=(i==3?browsing:i==4?(tab==3 || tab==4):i==tab);
-            static_cast<ButtonSprite*>(tabs[i]->getNormalImage())->setColor(
-                active ? ccc3(255,255,255) : ccc3(152,174,197));
+            face(tabs[i])->select(active);
         }
         profileBack->setVisible(tab==4);
         website->setVisible(tab==4);
@@ -161,9 +186,10 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
                     player.points+" pts  /  "+std::to_string(player.wins)+" wins";
                 if(player.national)text+="  /  "+player.country+" #"+std::to_string(player.national);
             }
-            summary->setPosition({tab==3?150.f:200.f,227.f});
+            summary->setPosition({tab==4?w/2:14,h-50});
+            summary->setAnchorPoint({tab==4?.5f:0.f,.5f});
             summary->setString(text.c_str());
-            summary->limitLabelWidth(tab==5?345.f:232.f,.45f,.12f);
+            summary->limitLabelWidth(w-144,.51f,.01f);
         }
         std::vector<Row> rows;
         std::string status=tab==4?historyState:state[tab==3];
@@ -190,21 +216,24 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         previous->setVisible(page>0);
         next->setVisible(page+1<pages);
         int n=std::min(batch,count-page*batch);
-        float h=std::max(144.f,36.f*n);
+        float height=std::max(vh,pitch*n);
         auto content=list->m_contentLayer;
         content->removeAllChildrenWithCleanup(true);
-        content->setContentSize({370.f,h});
-        for(int i=0;i<n;++i)addRow(rows[page*batch+i],i,h-36.f*(i+1));
+        content->setContentSize({vw,height});
+        for(int i=0;i<n;++i)addRow(rows[page*batch+i],height-pitch*(i+1));
         if(!count) {
             std::string empty=tab==5?"Tap Pin beside a level to save it":"No entries yet";
             if(!query.empty())empty="No matches";
-            label(content,status.empty()?empty:status,185,72,340,.46f);
+            auto notice=label(content,status.empty()?empty:status,vw/2,vh/2,vw-24,.57f);
+            if(status.starts_with("Loading")) {
+                notice->setColor(mint);
+                notice->runAction(CCRepeatForever::create(CCSequence::create(
+                    CCFadeTo::create(.55f,155),CCFadeTo::create(.55f,255),nullptr)));
+            }
         }
         list->scrollToTop();
-        if(restoreScroll) {
-            content->setPosition({0.f,std::clamp(previousY,144.f-h,0.f)});
-            restoreScroll=false;
-        }
+        content->setPosition({0,restoreScroll?std::clamp(previousY,vh-height,0.f):vh-height});
+        restoreScroll=false;
         if(status.empty()) {
             status=std::to_string(count)+(tab==3?(count==1?" player":" players"):tab==4?
                 (count==1?" completion":" completions"):(count==1?" level":" levels"));
@@ -259,7 +288,7 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         int index=(static_cast<int>(ordering)+1)%4;
         ordering=static_cast<gdcc::Order>(index);
         char const* labels[]={"Rank","Name","Wins","Best"};
-        orderLabel->setString(labels[index]);
+        orderLabel->setString((std::string("Sort: ")+labels[index]).c_str());
         page=0;
         redraw();
     }
@@ -280,6 +309,9 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         restoreScroll=returning;
         if(returning)previousY=playerListY;
         load(tab==3);
+        list->stopAllActions();
+        list->setPositionX(16);
+        list->runAction(CCEaseSineOut::create(CCMoveTo::create(.12f,{11,32})));
         redraw();
     }
     void changePage(CCObject* sender) {
@@ -375,44 +407,54 @@ class GDCCBrowser final : public geode::Popup, public LevelManagerDelegate {
         Popup::onExit();
     }
     bool setupBrowser() {
-        if(!Popup::init(400.f,285.f)) return false;
-        auto backdrop=CCLayerColor::create(ccc4(9,20,36,246),382,269);
-        backdrop->setPosition({9,8});
-        m_mainLayer->addChild(backdrop,1);
-        label(m_mainLayer,"GDCC",51,259,62,.52f)->setColor({126,245,196});
+        auto win=CCDirector::sharedDirector()->getWinSize();
+        w=std::clamp(win.width-24,380.f,464.f);
+        h=std::clamp(win.height-18,235.f,302.f);
+        if(!panel(w,h)) return false;
+        vw=w-22;
+        vh=h-130;
+        auto logo=CCSprite::create("gdcc.png"_spr);
+        logo->setScale(27/logo->getContentSize().width);
+        logo->setPosition({25,h-20});
+        m_mainLayer->addChild(logo,2);
         auto select=menu_selector(GDCCBrowser::switchTab);
-        tabs[3]=makeButton("Levels",134,259,85,3,select);
-        tabs[4]=makeButton("Players",230,259,88,4,select);
-        tabs[5]=makeButton("Pinned",329,259,87,5,select);
-        tabs[6]=makeButton("All",53,227,65,6,select);
-        tabs[0]=makeButton("Main",136,227,80,0,select);
-        tabs[1]=makeButton("Extended",237,227,102,1,select);
-        tabs[2]=makeButton("Legacy",340,227,82,2,select);
-        summary=label(m_mainLayer,"GDCC",200,227,350,.47f);
-        profileBack=makeButton("Back",50,227,61,4,select);
-        website=makeButton("Web",350,227,61,0,menu_selector(GDCCBrowser::onlineProfile));
-        auto bg=CCLayerColor::create(ccc4(38,83,93,255),96,24);
-        bg->ignoreAnchorPointForPosition(false);
-        label(bg,"Sort",22,12,32,.32f)->setColor({151,222,217});
-        orderLabel=label(bg,"Rank",65,12,50,.36f);
-        orderButton=CCMenuItemSpriteExtra::create(bg,this,menu_selector(GDCCBrowser::cycleOrder));
-        orderButton->setPosition({333,227});
-        m_buttonMenu->addChild(orderButton);
-        input=TextInput::create(350.f,"Level, creator, ID or rank");
+        float step=(w-113)/3;
+        tabs[3]=makeButton("Levels",46+step*.5f,h-20,step-5,3,select);
+        tabs[4]=makeButton("Players",46+step*1.5f,h-20,step-5,4,select);
+        tabs[5]=makeButton("Pinned",46+step*2.5f,h-20,step-5,5,select);
+        step=(vw+4)/4;
+        tabs[6]=makeButton("All levels",9+step*.5f,h-50,step-4,6,select);
+        tabs[0]=makeButton("Main",9+step*1.5f,h-50,step-4,0,select);
+        tabs[1]=makeButton("Extended",9+step*2.5f,h-50,step-4,1,select);
+        tabs[2]=makeButton("Legacy",9+step*3.5f,h-50,step-4,2,select);
+        summary=label(m_mainLayer,"GDCC",w/2,h-50,w-144,.51f);
+        summary->setColor(mint);
+        profileBack=makeButton("Back",38,h-50,54,4,select);
+        website=makeButton("Web",w-38,h-50,54,0,menu_selector(GDCCBrowser::onlineProfile));
+        orderButton=makeButton("Sort: Rank",w-56,h-50,90,0,menu_selector(GDCCBrowser::cycleOrder));
+        orderLabel=face(orderButton)->title;
+        float sw=vw-82;
+        box(m_mainLayer,11+sw/2,h-80,sw,25,line);
+        box(m_mainLayer,11+sw/2,h-80,sw-1.4f,23.6f,card,1);
+        input=TextInput::create(sw/.75f,"Level, creator, ID or rank","inter.fnt"_spr);
+        input->hideBG();
         input->setMaxCharCount(48);
         input->setScale(.75f);
-        input->setPosition({148.f,195.f});
+        input->setPosition({11+sw/2,h-80});
         m_mainLayer->addChild(input,3);
         input->setCallback([this](std::string const& value){query=value;page=0;redraw();});
-        makeButton("Refresh",333,195,94,0,menu_selector(GDCCBrowser::refresh));
-        list=ScrollLayer::create(CCSize{370.f,144.f});
-        // Geode 6 defaults to a centered viewport. Use popup-local lower-left coordinates on both SDKs.
-        list->setAnchorPoint({0.f,0.f});
-        list->setPosition({15.f,32.f});
+        makeButton("Refresh",w-49,h-80,76,0,menu_selector(GDCCBrowser::refresh));
+        list=ScrollLayer::create(CCSize{vw,vh});
+        origin(list,11,32);
+        origin(list->m_contentLayer);
+        list->m_cutContent=true;
+        list->setStealingTouches(true);
+        list->setCancelTouchLimit(6);
         m_mainLayer->addChild(list,2);
-        previous=makeButton("Prev",47,17,57,-1,menu_selector(GDCCBrowser::changePage));
-        next=makeButton("Next",353,17,57,1,menu_selector(GDCCBrowser::changePage));
-        footer=label(m_mainLayer,"Loading...",200,17,240,.39f);
+        previous=makeButton("Prev",38,16,54,-1,menu_selector(GDCCBrowser::changePage));
+        next=makeButton("Next",w-38,16,54,1,menu_selector(GDCCBrowser::changePage));
+        footer=label(m_mainLayer,"Loading...",w/2,16,w-140,.47f);
+        footer->setColor(muted);
         load(0);
         redraw();
         return true;
@@ -422,10 +464,34 @@ public:
         auto dialog=new GDCCBrowser();
         if(!dialog->setupBrowser()) {delete dialog;return;}
         dialog->autorelease();
-        dialog->show();
+        dialog->reveal();
     }
 };
 }
+
+#ifdef GEODE_IS_WINDOWS
+class IconHover final : public CCNode {
+    bool over=false;
+    void check(float) {
+        auto button=getParent();
+        bool hot=inside(button,geode::cocos::getMousePos());
+        if(hot==over)return;
+        over=hot;
+        auto icon=static_cast<CCMenuItemSpriteExtra*>(button)->getNormalImage();
+        icon->stopActionByTag(4281);
+        auto anim=CCScaleTo::create(.09f,(hot?41.f:40.f)/icon->getContentSize().width);
+        anim->setTag(4281);
+        icon->runAction(anim);
+    }
+public:
+    void attach(CCNode* b) {
+        init();
+        autorelease();
+        b->addChild(this);
+        schedule(schedule_selector(IconHover::check),.06f);
+    }
+};
+#endif
 
 class $modify(GDCCMainMenu,MenuLayer) {
     bool init() {
@@ -440,9 +506,13 @@ class $modify(GDCCMainMenu,MenuLayer) {
         if(!icon) icon=ButtonSprite::create("GDCC");
         icon->setScale(40.f/icon->getContentSize().width);
         auto button=CCMenuItemSpriteExtra::create(icon,this,menu_selector(GDCCMainMenu::openGDCC));
+        button->m_scaleMultiplier=.94f;
         button->setID("browse"_spr);
         menu->addChild(button);
         menu->updateLayout();
+#ifdef GEODE_IS_WINDOWS
+        (new IconHover())->attach(button);
+#endif
         return true;
     }
     void openGDCC(CCObject*) {GDCCBrowser::present();}
