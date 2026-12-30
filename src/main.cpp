@@ -96,7 +96,11 @@ class GDCCPanel final : public Panel {
     bool setupPanel(int id,std::string name) {
         if (!panel(344,235)) return false;
         levelID=id;
-        label(m_mainLayer,"GDCC    /    ID "+std::to_string(id),19,215,246,.47f,true)->setColor(mint);
+        auto mark=CCSprite::create("gdcc-wordmark.png"_spr);
+        mark->setScale(50.f/mark->getContentSize().width);
+        mark->setPosition({44,215});
+        m_mainLayer->addChild(mark,2);
+        label(m_mainLayer,"ID "+std::to_string(id),78,215,246,.47f,true)->setColor(mint);
         label(m_mainLayer,gdcc::printable(name)?gdcc::shortName(name,32):"Level details",
               172,182,306,.84f);
         status=label(m_mainLayer,"Checking placement...",172,157,298,.51f);
@@ -130,7 +134,11 @@ class $modify(GDCCLevelInfo, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
         if (!level || level->m_levelID.value() <= 0) return true;
-        auto sprite = Face::make(54,24,"GDCC",true);
+        auto sprite = Face::make(54,24);
+        auto mark=CCSprite::create("gdcc-wordmark.png"_spr);
+        mark->setScale(46.f/mark->getContentSize().width);
+        mark->setPosition({27,12});
+        sprite->addChild(mark,3);
         auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(GDCCLevelInfo::onGDCC));
         button->m_scaleMultiplier=.95f;
         button->setID("open-gdcc"_spr);

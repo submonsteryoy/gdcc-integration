@@ -413,8 +413,8 @@ class GDCCBrowser final : public Panel, public LevelManagerDelegate {
         if(!panel(w,h)) return false;
         vw=w-22;
         vh=h-130;
-        auto logo=CCSprite::create("gdcc.png"_spr);
-        logo->setScale(27/logo->getContentSize().width);
+        auto logo=CCSprite::create("gdcc-wordmark.png"_spr);
+        logo->setScale(36/logo->getContentSize().width);
         logo->setPosition({25,h-20});
         m_mainLayer->addChild(logo,2);
         auto select=menu_selector(GDCCBrowser::switchTab);
@@ -502,7 +502,7 @@ class $modify(GDCCMainMenu,MenuLayer) {
             menu->setPosition({CCDirector::sharedDirector()->getWinSize().width-30.f,32.f});
             this->addChild(menu,20);
         }
-        auto icon=CCSprite::create("gdcc.png"_spr);
+        auto icon=CCSprite::create("gdcc-button.png"_spr);
         if(!icon) icon=ButtonSprite::create("GDCC");
         icon->setScale(40.f/icon->getContentSize().width);
         auto button=CCMenuItemSpriteExtra::create(icon,this,menu_selector(GDCCMainMenu::openGDCC));

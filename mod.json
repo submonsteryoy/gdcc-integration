@@ -10,7 +10,8 @@
   "description": "Explore GDCC rankings, pin levels, inspect player histories and prepare submissions in game.",
   "resources": {
     "sprites": [
-      "resources/gdcc.png",
+      "resources/gdcc-button.png",
+      "resources/gdcc-wordmark.png",
       "resources/flags.png",
       "resources/surface.png"
     ],
