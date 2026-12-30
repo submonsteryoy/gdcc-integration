@@ -1,34 +1,3 @@
-name: Build GDCC iOS
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/ios.yml'
-      - 'src/**'
-      - 'resources/**'
-      - 'CMakeLists.txt'
-      - 'mod.json'
-      - 'logo.png'
-permissions:
-  contents: read
-jobs:
-  ios:
-    name: iOS GD ${{ matrix.gd }}
-    runs-on: macos-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - gd: "2.2081"
-            sdk: "5.11.2"
-            cli: "v3.9.0"
-            bindings: "1605f500d053f8de122bf5c7dc6d17c24866e02e"
-          - gd: "2.2091"
-            sdk: "6.1.0"
-            cli: "v4.0.2"
-            bindings: "5c9c0e1d905433083053ccf56fb450fae7257414"
-    steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -51,7 +20,7 @@ jobs:
           cli: ${{ matrix.cli }}
           bindings-ref: ${{ matrix.bindings }}
           use-cpm-cache: false
-      - name: Check package metadata, iOS binary and CPU architecture
+      - name: Sign iOS library and verify the final package
         env:
           OUT: ${{ steps.mod.outputs.build-output }}
         run: |
@@ -62,7 +31,11 @@ jobs:
           if len(packages) != 1:
               raise SystemExit(f"Expected one Geode package, got {packages}")
           expected = json.loads(Path("mod.json").read_text())
-          with zipfile.ZipFile(packages[0]) as z, tempfile.TemporaryDirectory() as tmp:
+          package = packages[0]
+          rebuilt = package.with_suffix(".signed.tmp")
+          with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(package) as z:
+              if len(z.namelist()) != len(set(z.namelist())):
+                  raise SystemExit("Duplicate file in package")
               if z.testzip() is not None:
                   raise SystemExit("Corrupt package")
               manifest = json.loads(z.read("mod.json"))
@@ -72,7 +45,21 @@ jobs:
               binary = Path(tmp) / (expected["id"] + ".ios.dylib")
               binary.write_bytes(z.read(binary.name))
               subprocess.run(["xcrun", "lipo", str(binary), "-verify_arch", "arm64"], check=True)
-              print("Verified", packages[0], manifest["gd"])
+              subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(binary)], check=True)
+              signed = binary.read_bytes()
+              with zipfile.ZipFile(rebuilt, "w") as out:
+                  for entry in z.infolist():
+                      data = signed if entry.filename == binary.name else z.read(entry)
+                      out.writestr(entry, data)
+          with zipfile.ZipFile(rebuilt) as final, tempfile.TemporaryDirectory() as tmp:
+              if final.testzip() is not None:
+                  raise SystemExit("Invalid rebuilt package")
+              check = Path(tmp) / binary.name
+              check.write_bytes(final.read(binary.name))
+              subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--verbose=2", str(check)], check=True)
+              subprocess.run(["xcrun", "lipo", str(check), "-verify_arch", "arm64"], check=True)
+          os.replace(rebuilt, package)
+          print("Verified signed iOS package", package, manifest["gd"])
           PY
       - uses: actions/upload-artifact@v7
         with:
