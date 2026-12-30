@@ -1,0 +1,81 @@
+name: Build GDCC iOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'src/**'
+      - 'resources/**'
+      - 'CMakeLists.txt'
+      - 'mod.json'
+      - 'logo.png'
+permissions:
+  contents: read
+jobs:
+  ios:
+    name: iOS GD ${{ matrix.gd }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gd: "2.2081"
+            sdk: "5.11.2"
+            cli: "v3.9.0"
+            bindings: "1605f500d053f8de122bf5c7dc6d17c24866e02e"
+          - gd: "2.2091"
+            sdk: "6.1.0"
+            cli: "v4.0.2"
+            bindings: "5c9c0e1d905433083053ccf56fb450fae7257414"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select iOS manifest in this job only
+        env:
+          GAME: ${{ matrix.gd }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          set -eu
+          xcrun --sdk iphoneos --show-sdk-path
+          jq --arg game "$GAME" --arg sdk "$SDK" '.geode=$sdk | .gd={ios:$game}' mod.json > target.json
+          mv target.json mod.json
+      - name: Build and package for iPhone and iPad
+        id: mod
+        uses: geode-sdk/build-geode-mod@dce36b35e1c3d9d8af92347760b12eba3caf4004
+        with:
+          target: iOS
+          sdk: given
+          configure-args: ${{ matrix.gd == '2.2081' && '-DSKIP_BUILDING_CODEGEN=OFF' || '' }}
+          cli: ${{ matrix.cli }}
+          bindings-ref: ${{ matrix.bindings }}
+          use-cpm-cache: false
+      - name: Check package metadata, iOS binary and CPU architecture
+        env:
+          OUT: ${{ steps.mod.outputs.build-output }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, os, subprocess, tempfile, zipfile
+          packages = list(Path(os.environ["OUT"]).glob("*.geode"))
+          if len(packages) != 1:
+              raise SystemExit(f"Expected one Geode package, got {packages}")
+          expected = json.loads(Path("mod.json").read_text())
+          with zipfile.ZipFile(packages[0]) as z, tempfile.TemporaryDirectory() as tmp:
+              if z.testzip() is not None:
+                  raise SystemExit("Corrupt package")
+              manifest = json.loads(z.read("mod.json"))
+              for key in ("id", "version", "geode", "gd"):
+                  if manifest.get(key) != expected[key]:
+                      raise SystemExit(f"Unexpected {key} in package")
+              binary = Path(tmp) / (expected["id"] + ".ios.dylib")
+              binary.write_bytes(z.read(binary.name))
+              subprocess.run(["xcrun", "lipo", str(binary), "-verify_arch", "arm64"], check=True)
+              print("Verified", packages[0], manifest["gd"])
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GDCC-iOS-${{ matrix.gd }}
+          path: ${{ steps.mod.outputs.build-output }}/*.geode
+          if-no-files-found: error
