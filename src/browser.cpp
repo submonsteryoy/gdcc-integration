@@ -469,6 +469,8 @@ public:
 };
 }
 
+// UHD bottom-menu buttons measure 187–188 opaque pixels at 4x. Our PNG is edge-to-edge.
+static constexpr float menuDiameter = 47.f;
 #ifdef GEODE_IS_WINDOWS
 class IconHover final : public CCNode {
     bool over=false;
@@ -479,7 +481,7 @@ class IconHover final : public CCNode {
         over=hot;
         auto icon=static_cast<CCMenuItemSpriteExtra*>(button)->getNormalImage();
         icon->stopActionByTag(4281);
-        auto anim=CCScaleTo::create(.09f,(hot?41.f:40.f)/icon->getContentSize().width);
+        auto anim=CCScaleTo::create(.09f,(hot?menuDiameter+1.f:menuDiameter)/icon->getContentSize().width);
         anim->setTag(4281);
         icon->runAction(anim);
     }
@@ -504,7 +506,7 @@ class $modify(GDCCMainMenu,MenuLayer) {
         }
         auto icon=CCSprite::create("gdcc-button.png"_spr);
         if(!icon) icon=ButtonSprite::create("GDCC");
-        icon->setScale(40.f/icon->getContentSize().width);
+        icon->setScale(menuDiameter/icon->getContentSize().width);
         auto button=CCMenuItemSpriteExtra::create(icon,this,menu_selector(GDCCMainMenu::openGDCC));
         button->m_scaleMultiplier=.94f;
         button->setID("browse"_spr);
